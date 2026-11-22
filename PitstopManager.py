@@ -140,11 +140,91 @@ plt.xlabel('Tyre Age (Laps)')
 plt.ylabel('Fuel-Adjusted Lap Time (Seconds)')
 plt.grid(True)
 plt.legend()
-plt.show()
+# plt.show()  # moved to the end so it doesn't block optimizer output
 
 print(f"y = {w[3]:.6f}x^3 + {w[2]:.6f}x^2 + {w[1]:.6f}x + {w[0]:.6f}")
-#ssl_context = ssl.create_default_context(cafile=certifi.where())
 
-#response = urlopen('https://api.openf1.org/v1/laps?session_key=11400&driver_number=63&lap_number=8', context=ssl_context)
-#data = json.loads(response.read().decode('utf-8'))
-#print(data)
+# ==========================================
+# SIMPLE STRATEGY OPTIMISER
+# ==========================================
+
+# 1. Fit models for each compound that has data
+weights = {}
+if len(soft_tyre_data) > 3:
+    weights['SOFT'] = polynomial_linear_regression(polynomial_features(soft_tyre_data[:, 0]), soft_tyre_data[:, 1])
+if len(medium_tyre_data) > 3:
+    weights['MEDIUM'] = polynomial_linear_regression(polynomial_features(medium_tyre_data[:, 0]), medium_tyre_data[:, 1])
+if len(hard_tyre_data) > 3:
+    weights['HARD'] = polynomial_linear_regression(polynomial_features(hard_tyre_data[:, 0]), hard_tyre_data[:, 1])
+
+def predict_lap_time(compound, tyre_age, lap_number):
+    """Predict lap time given tyre age, reversing the fuel adjustment for that lap."""
+    w_comp = weights[compound]
+    feat = polynomial_features(np.array([tyre_age]))
+    fuel_adj_time = float(apply_weights(feat, w_comp)[0])
+    # The car burns ~0.03s of fuel weight per lap
+    real_time = fuel_adj_time - (0.03 * (lap_number - 1))
+    return real_time
+
+total_race_laps = int(cleaned_race_df['lap_number'].max())
+pit_loss = 22.0  # seconds lost during a pit stop
+
+strategies_to_test = [
+    ('MEDIUM', 'HARD'),
+    ('HARD', 'MEDIUM'),
+    ('SOFT', 'HARD'),
+    ('SOFT', 'MEDIUM')
+]
+
+best_strategy = None
+best_time = float('inf')
+results = []
+
+print(f"\n--- Testing 1-Stop Strategies (Total Laps: {total_race_laps}) ---")
+
+for start_comp, next_comp in strategies_to_test:
+    if start_comp not in weights or next_comp not in weights:
+        continue  # skip if we don't have enough data to fit this compound
+
+    # Test pitting on any lap between lap 10 and (total_laps - 10)
+    for pit_lap in range(10, total_race_laps - 10):
+        total_time = 0.0
+
+        # Stint 1
+        for lap in range(1, pit_lap + 1):
+            tyre_age = lap
+            total_time += predict_lap_time(start_comp, tyre_age, lap)
+
+        # Pit stop
+        total_time += pit_loss
+
+        # Stint 2
+        for lap in range(pit_lap + 1, total_race_laps + 1):
+            tyre_age = lap - pit_lap
+            total_time += predict_lap_time(next_comp, tyre_age, lap)
+
+        results.append({
+            'strategy': f"{start_comp} -> {next_comp}",
+            'pit_lap': pit_lap,
+            'total_time': total_time
+        })
+
+        if total_time < best_time:
+            best_time = total_time
+            best_strategy = (start_comp, next_comp, pit_lap)
+
+# Print top results
+results_df = pd.DataFrame(results).sort_values('total_time').reset_index(drop=True)
+
+print("\nTop 5 Strategies:")
+for i in range(min(5, len(results_df))):
+    row = results_df.iloc[i]
+    mins = int(row['total_time'] // 60)
+    secs = row['total_time'] % 60
+    print(f"{i+1}. {row['strategy']} (Pit Lap {row['pit_lap']}) -> Total Time: {mins}m {secs:.2f}s")
+
+mins = int(best_time // 60)
+secs = best_time % 60
+print(f"\nBest Strategy: Start on {best_strategy[0]}, Pit on Lap {best_strategy[2]} for {best_strategy[1]} ({mins}m {secs:.2f}s)")
+
+plt.show()
