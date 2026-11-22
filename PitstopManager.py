@@ -176,6 +176,12 @@ strategies_to_test = [
     ('SOFT', 'MEDIUM')
 ]
 
+max_age = {
+    'SOFT': soft_tyre_data[:, 0].max(),
+    'MEDIUM': medium_tyre_data[:, 0].max(),
+    'HARD': hard_tyre_data[:, 0].max(),
+}
+
 best_strategy = None
 best_time = float('inf')
 results = []
@@ -188,6 +194,10 @@ for start_comp, next_comp in strategies_to_test:
 
     # Test pitting on any lap between lap 10 and (total_laps - 10)
     for pit_lap in range(10, total_race_laps - 10):
+        
+        if pit_lap > max_age[start_comp] or ((total_race_laps-pit_lap) > max_age[next_comp]):
+            continue
+
         total_time = 0.0
 
         # Stint 1
